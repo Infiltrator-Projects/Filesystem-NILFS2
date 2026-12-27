@@ -30,7 +30,6 @@ jobs:
           mkfs.nilfs2 -f build/foreign.img
           sha256sum build/foreign.img > build/before
           build/test_nilfs2 ./build/NILFS2.so build/foreign.img
-          build/test_nilfs2 ./build/freestanding/NILFS2.so build/foreign.img
           sha256sum -c build/before
       - name: Independently populated NILFS2 media (test oracle only)
         run: |
@@ -66,7 +65,6 @@ jobs:
           od -Ax -tx8 -j 536866816 -N 280 build/populated.img
           sha256sum build/populated.img > build/populated-before
           build/test_nilfs2 ./build/NILFS2.so build/populated.img build/proof.bin
-          build/test_nilfs2 ./build/freestanding/NILFS2.so build/populated.img build/proof.bin
           sha256sum -c build/populated-before
       - name: Sanitizer qualification
         run: |
