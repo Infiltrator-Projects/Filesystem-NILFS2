@@ -18,3 +18,7 @@ Native Common V2 recognition and bounded offline reader development. The reader 
 [Manual](docs/NILFS2.pdf) · [Technical reference](docs/NILFS2-TECHNICAL-REFERENCE.md) · [Migration status](MIGRATION_STATUS.md) · [Native design](native/filesystems/nilfs2/DESIGN.md) · [Common V2](https://github.com/Infiltrator-Projects/Libraries)
 
 The CI populated-media gate now requires an independently created, cleanly unmounted NILFS2 image, with a multi-block random file, nested file and sparse file. The reference driver is exclusively a test-image producer; the Common V2 module uses only raw host I/O and must reproduce the exported bytes without changing the image. Missing reference-driver support is a qualification failure, not a skipped pass.
+
+### Independent root checks
+
+A newly formatted root can be empty or contain a zero-byte `.nilfs` file, depending on the formatter. The default test requires the latter. For an image independently verified to have an empty root, run `build/test_nilfs2 ./build/NILFS2.so image.nilfs2 --empty-root`. This requires immediate end of directory and a missing `.nilfs`. The populated image test still requires the original multi-block payload, nested file and sparse file.

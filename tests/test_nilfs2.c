@@ -146,6 +146,15 @@ int main(int argc,char **argv){
    assert(rc==0&&v&&info.block_bytes==4096&&info.free_bytes>0);
    char name[256];IfsFsEntryV2 e={.structure_bytes=sizeof(e),.name=name,.name_capacity=sizeof(name)};
    assert(core->stat(v,"/",&e)==0&&e.type==IFS_FS_ENTRY_DIRECTORY);
+   /* Explicitly opt in for formatters that leave an empty root.
+    * The default still requires the older formatter's .nilfs file. */
+   if(argc==4&&!strcmp(argv[3],"--empty-root")){
+    assert(core->directory_entry(v,"/",0,&e)==IFS_FS_END);
+    assert(core->stat(v,"/.nilfs",&e)==IFS_FS_NOT_FOUND);
+    assert(core->stat(v,"/absent",&e)==IFS_FS_NOT_FOUND);
+    assert(core->unmount(v)==0&&!c.allocs);h.capabilities&=~IFS_FS_HOST_EXCLUSIVE;
+    continue;
+   }
    if(argc==4){
     /* Compare against an independently written, exported payload. */
     uint8_t expected[33001],actual[33001];
