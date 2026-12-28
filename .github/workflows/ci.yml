@@ -69,6 +69,17 @@ jobs:
       - name: Check the native super root and directory using the independent kernel
         run: |
           set -euo pipefail
+          python3 - <<'PY'
+          with open("build/expected", "wb") as f:
+              for b in range(4033):
+                  page = bytearray((j ^ b ^ 0xa5) & 255 for j in range(4096))
+                  if b == 0:
+                      page[4093:] = b"ABC"
+                  if b == 1:
+                      page[:3] = b"DEF"
+                  f.write(page[:min(4096,16515075-b*4096)])
+          PY
+          test "$(stat -c %s build/expected)" = 16515075
           for sector in 512 4096; do
             build/test_offline ./build/NILFS2.so "build/native-$sector.img" "$sector"
             loop=$(sudo losetup --find --show "build/native-$sector.img")
@@ -81,7 +92,8 @@ jobs:
               sudo dmesg | grep -i nilfs | tail -20
               exit 1
             fi
-            sudo ls -la build/mnt
+            sudo cmp build/expected build/mnt/long-filename-across-slots.bin
+            printf KEEP | sudo cmp - build/mnt/blocker
             cleanup
             trap - EXIT
           done
@@ -90,8 +102,63 @@ jobs:
           make clean
           make CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" check
 
+  media:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Infiltrator-Projects/Libraries
+          ref: ecacf55dda7d9cdcd3ec55cfb53321c099531d06
+          path: Libraries
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Infiltrator-Projects/Defragmenter
+          ref: 8c258ea4aa5eb0961a244509be7c7c6a00f64570
+          submodules: recursive
+          path: consumer
+          persist-credentials: false
+      - name: Exercise the extracted package with the actual Defragmenter media worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh scripts/build-release.sh portable dist
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          dpkg-deb -x "dist/infiltrator-filesystem-nilfs2_$(cat VERSION)_amd64.deb" "$work"
+          export IFS_TEST_MODULE_PARENT="$work/System"
+          module="$IFS_TEST_MODULE_PARENT/Filesystems/NILFS2.so"
+          cmp build/NILFS2.so "$module"
+          bash tests/check-single-driver.sh "$module"
+          sha256sum "$module"
+          cd consumer/defragger
+          common=$PWD/shared/infiltratr-common
+          sed "s/@DEFRAGMENTER_PACKAGE_VERSION@/$(cat VERSION)/" src/core/version.h.in > "$work/version.h"
+          # The consumer's testing switch selects a private module directory.
+          # All corpus, mutation and interruption code is the upstream worker.
+          cc -O2 -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -DIFS_MODULE_TESTING \
+            -Itest_media -Inative -Isrc/core -I"$work" -I"$common/include" \
+            -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            tests/test_test_media_raw.c tests/test_media_catalogue_fixture.c \
+            test_media/test_media_{raw,core,common_v2,reserved}.c \
+            native/filesystem_module_host.c src/core/ld_*.c \
+            "$common"/src/{arithmetic,core,token,posix,posix_io,posix_path,filesystem_module_loader,format,escape,posix_numeric}.c \
+            -o "$work/media" -lpthread -lcrypto -ldl -lm
+          for op in preflight preflight-corpus; do "$work/media" "$op" nilfs2; done
+          for op in qualify-create verify verify-corruption qualify-defrag; do
+            "$work/media" "$op" nilfs2 "$work/corpus.img"
+          done
+          "$work/media" qualify-create nilfs2 "$work/growth.img"
+          "$work/media" qualify-growth nilfs2 "$work/growth.img"
+          "$work/media" preflight-mutations nilfs2
+          "$work/media" qualify-recovery nilfs2
+
   publish:
-    needs: recognition
+    needs: [recognition, media]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:

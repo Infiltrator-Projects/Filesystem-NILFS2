@@ -18,13 +18,23 @@ typedef struct {
  uint8_t dat[INODE_BYTES],cp[INODE_BYTES],su[INODE_BYTES],ifile[INODE_BYTES];
  uint8_t *live;
  int verified;
+ void *state,*plan,*image;
+ uint8_t *cache;
+ unsigned dirty,buffered,file_id;
 } Volume;
 
 static IfsFsSessionRegistryV2 sessions = IFS_FS_SESSION_REGISTRY_INIT_V2;
 static void copy_bytes(void*dst,const void*src,unsigned n){uint8_t*d=dst;const uint8_t*s=src;while(n--)*d++=*s++;}
+static const uint8_t *cached_page(const Volume *v,uint64_t b);
+static void cleanup(Volume *v);
+static int drain(Volume *v);
 static int physical(Volume*v,uint64_t b,uint8_t*p){
  if(b<v->first||b>=v->limit)return IFS_FS_CORRUPT;
  if(v->verified&&!(v->live[(b/v->per)/8u]&(1u<<((b/v->per)%8u))))return IFS_FS_CORRUPT;
+ if(v->image){
+  const uint8_t *q=cached_page(v,b);
+  if(q){copy_bytes(p,q,BS);return 0;}
+ }
  return ifs_fs_host_read_bytes_v2(v->h,b*BS,p,BS);
 }
 static int translate(Volume*v,uint64_t virtual,uint64_t*result);
@@ -84,9 +94,13 @@ static int allocated_record(Volume*v,const uint8_t*inode,uint64_t id,unsigned by
  uint32_t free=le32(p+4u*(group%groups));if(free>entries)return IFS_FS_CORRUPT;
  rc=meta(v,inode,bitmap,virt,p);if(rc)return rc;
  if(!(p[slot/8u]&(1u<<(slot%8u))))return IFS_FS_CORRUPT;
- uint32_t used=0;
- for(unsigned k=0;k<BS;k++)for(unsigned j=0;j<8u;j++)used+=(p[k]>>j)&1u;
- if(used+free!=entries)return IFS_FS_CORRUPT;
+ /* Cached pages have already been compared with the complete
+  * regenerated descriptor, bitmap and ownership table at admission. */
+ if(!v->image){
+  uint32_t used=0;
+  for(unsigned k=0;k<BS;k++)for(unsigned j=0;j<8u;j++)used+=(p[k]>>j)&1u;
+  if(used+free!=entries)return IFS_FS_CORRUPT;
+ }
  rc=meta(v,inode,bitmap+1u+slot/per,virt,p);if(rc)return rc;
  copy_bytes(out,p+(slot%per)*bytes,bytes);return 0;
 }
@@ -194,9 +208,9 @@ static int usage(Volume*v){
 }
 static int info(void*vol,IfsFsVolumeInfoV2*out){
  Volume*v=vol;if(!v||!out||out->structure_bytes<sizeof(*out))return IFS_FS_INVALID;
- out->variant=2;out->block_bytes=BS;out->max_name_bytes=255;out->total_bytes=v->limit*BS;out->free_bytes=v->free;return 0;
+ out->variant=2;out->block_bytes=BS;out->max_name_bytes=v->state?63:255;out->total_bytes=v->limit*BS;out->free_bytes=v->free;return 0;
 }
-static void destroy(Volume*v){if(v->live)v->h->release(v->h->context,v->live);v->h->release(v->h->context,v);}
+static void destroy(Volume*v){cleanup(v);if(v->live)v->h->release(v->h->context,v->live);v->h->release(v->h->context,v);}
 static int checkpoint(Volume*v,uint8_t*out){
  uint8_t p[BS];uint64_t slots=BS/192u;
  int rc=meta(v,v->cp,v->cno/slots,1,p);if(rc)return rc;
@@ -204,10 +218,9 @@ static int checkpoint(Volume*v,uint8_t*out){
  if(le32(d)&2u||le64(d+24)!=v->cno||!le64(d+48))return IFS_FS_CORRUPT;
  copy_bytes(out,d+64,128);return 0;
 }
-static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*vi){
+static int load_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*vi){
  if(!out||!vi||vi->structure_bytes<sizeof(*vi)||!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
  *out=NULL;
- if((h->capabilities&(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))!=(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))return IFS_FS_ACCESS;
  uint32_t variant;int rc=identify(h,&variant);if(rc)return rc;
  uint8_t a[1024],b[1024],p[BS],root[128],verify[128];
  rc=read_bytes(h,1024,a,1024);if(rc)return rc;
@@ -219,6 +232,7 @@ static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*v
  if(le32(s+20)!=2u||le16(s+144)!=128u||le16(s+146)!=32u||le16(s+148)!=192u||le16(s+150)!=16u||
     le64(s+264)&~UINT64_C(1)||le64(s+24)>MAX_SEGMENTS)return IFS_FS_UNSUPPORTED;
  Volume*v=h->allocate(h->context,sizeof(*v));if(!v)return IFS_FS_NO_MEMORY;
+ v->state=v->plan=v->image=NULL;v->cache=NULL;v->dirty=v->buffered=v->file_id=0;
  ifs_fs_session_copy_host_v2(&v->runtime, h);
  v->h=&v->runtime;v->first=le64(s+40);v->segments=le64(s+24);v->per=le32(s+48);v->limit=v->segments*v->per;v->cno=le64(s+56);v->free=0;v->live=NULL;v->verified=0;
  uint64_t start=le64(s+64);
@@ -241,7 +255,7 @@ static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*v
  if(rc==IFS_FS_END)rc=0;
  if(rc)goto done;
  rc = info(v, vi);
-    if (!rc) rc = ifs_fs_session_publish_v2(&sessions, &v->session, v, out);
+    if (!rc) *out=v;
     if (rc) destroy(v);
     return rc;
 done:destroy(v);return rc;
@@ -252,8 +266,9 @@ static int unmount_volume(void *handle)
     int rc = ifs_fs_session_lookup_v2(&sessions, handle, 1, &raw);
     if (rc) return rc;
     Volume *v = raw;
+    rc=drain(v);
     destroy(v);
-    return IFS_FS_OK;
+    return rc;
 }
 
 static int stat_path(void*v,const char*path,IfsFsEntryV2*e){uint8_t i[128];const char*n;unsigned l;int rc=resolve(v,path,i,&n,&l);return rc?rc:fill(i,n,l,e);}
@@ -277,7 +292,8 @@ static int mounted_stat(void *handle, const char *path, IfsFsEntryV2 *entry)
     int rc = ifs_fs_session_lookup_v2(&sessions, handle, 0, &raw);
     if (rc) return rc;
     Volume *v = raw;
-    rc = stat_path(v, path, entry);
+    rc=drain(v);
+    if(!rc)rc = stat_path(v, path, entry);
     ifs_fs_session_return_v2(&sessions, &v->session);
     return rc;
 }
@@ -288,7 +304,8 @@ static int mounted_directory_entry(void *handle, const char *path, uint32_t inde
     int rc = ifs_fs_session_lookup_v2(&sessions, handle, 0, &raw);
     if (rc) return rc;
     Volume *v = raw;
-    rc = list_path(v, path, index, entry);
+    rc=drain(v);
+    if(!rc)rc = list_path(v, path, index, entry);
     ifs_fs_session_return_v2(&sessions, &v->session);
     return rc;
 }
@@ -299,7 +316,8 @@ static int mounted_read(void *handle, const char *path, uint64_t offset, void *b
     int rc = ifs_fs_session_lookup_v2(&sessions, handle, 0, &raw);
     if (rc) return rc;
     Volume *v = raw;
-    rc = read_path(v, path, offset, buffer, length);
+    rc=drain(v);
+    if(!rc)rc = read_path(v, path, offset, buffer, length);
     ifs_fs_session_return_v2(&sessions, &v->session);
     return rc;
 }
@@ -310,7 +328,8 @@ static int mounted_query(void *handle, IfsFsVolumeInfoV2 *out)
     int rc = ifs_fs_session_lookup_v2(&sessions, handle, 0, &raw);
     if (rc) return rc;
     Volume *v = raw;
-    rc = info(v, out);
+    rc=drain(v);
+    if(!rc)rc = info(v, out);
     ifs_fs_session_return_v2(&sessions, &v->session);
     return rc;
 }
