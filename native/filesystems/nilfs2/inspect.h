@@ -37,10 +37,15 @@ static void cleanup(Volume *v)
     if(v->image)free_image(v,v->image);
     release(v,v->state);release(v,v->plan);release(v,v->cache);
 }
+/* Keep the inactive checkpoint and seven clean segments for NILFS2.
+ * Header free blocks count clean segments. Common V2 instead counts
+ * every appendable page, including partially occupied segment tails. */
+static unsigned usable_end(const State *s){return (s->segs-7)*s->per;}
 static void activate(Volume *v,State *s,Image *m)
 {
     if(v->image)free_image(v,v->image);
-    v->image=m;v->dirty=0;v->cno=s->cno;v->free=(uint64_t)s->clean*s->per*B;
+    v->image=m;v->dirty=0;v->cno=s->cno;v->free=0;
+    for(unsigned j=3;j<s->segs-7;j++)v->free+=(uint64_t)(s->per-s->used[j])*B;
     copy_bytes(v->dat,m->sr+16,128);copy_bytes(v->cp,m->sr+144,128);
     copy_bytes(v->su,m->sr+272,128);
     unsigned cp=s->cno/21;
@@ -96,6 +101,7 @@ static int decode_state(Volume *v,State *s)
     }
     rc=meta(v,v->su,0,1,b);if(rc)return rc;
     for(unsigned j=0;j<s->segs;j++)s->used[j]=le32(b+32+j*16+8);
+    for(unsigned j=s->segs-7;j<s->segs;j++)if(s->used[j])return IFS_FS_UNSUPPORTED;
     rc=inode(v,2,root);if(rc)return rc;
     for(unsigned k=0;k<=FILES;k++){
         Dirent d;rc=scan(v,root,NULL,0,k,&d);

@@ -208,7 +208,7 @@ static int usage(Volume*v){
 }
 static int info(void*vol,IfsFsVolumeInfoV2*out){
  Volume*v=vol;if(!v||!out||out->structure_bytes<sizeof(*out))return IFS_FS_INVALID;
- out->variant=2;out->block_bytes=BS;out->max_name_bytes=v->state?63:255;out->total_bytes=v->limit*BS;out->free_bytes=v->free;return 0;
+ out->variant=2;out->block_bytes=BS;out->max_name_bytes=v->state?63:255;out->total_bytes=v->state?v->h->volume_bytes:v->limit*BS;out->free_bytes=v->free;return 0;
 }
 static void destroy(Volume*v){cleanup(v);if(v->live)v->h->release(v->h->context,v->live);v->h->release(v->h->context,v);}
 static int checkpoint(Volume*v,uint8_t*out){

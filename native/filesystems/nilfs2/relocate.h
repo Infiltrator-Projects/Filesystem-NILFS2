@@ -104,7 +104,7 @@ static int space(Volume *v,uint64_t cursor,IfsFsAllocationRangeV2 *out,unsigned 
     while(cursor<v->h->volume_bytes){
         unsigned b=(unsigned)(cursor/B);
         unsigned state=IFS_FS_SPACE_RESERVED;
-        if(b>=3*s->per&&b<s->end){
+        if(b>=3*s->per&&b<usable_end(s)){
             state=b%s->per<s->used[b/s->per]?IFS_FS_SPACE_ALLOCATED:IFS_FS_SPACE_FREE;
         }
         uint64_t end=(uint64_t)(b+1)*B;

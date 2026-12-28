@@ -97,8 +97,19 @@ int main(int argc,char **argv)
     memcpy(src+4093,"ABCDEF",6);
     uint64_t count=0;
     CHECK(!vol->check(mount,0,&count)&&!count);
+    const IfsFsAllocationOpsV2 *alloc=(const void*)ifs_fs_group_v2(api,IFS_FS_GROUP_ALLOCATION);
+    CHECK(alloc&&alloc->map&&!vol->query(mount,&info)&&info.total_bytes==m.bytes);
+    uint64_t cursor=0,free_bytes=0;
+    while(cursor<m.bytes){
+        IfsFsAllocationRangeV2 r={0};uint32_t n=0;
+        CHECK(!alloc->map(mount,cursor,&r,1,&n)&&n==1&&r.length&&r.length<=m.bytes-cursor);
+        if(r.state==IFS_FS_SPACE_FREE)free_bytes+=r.length;
+        cursor+=r.length;
+    }
+    CHECK(info.free_bytes==free_bytes&&free_bytes>0);
     CHECK(!core->unmount(mount));
     CHECK(!core->mount(&ro,&mount,&info));
+    CHECK(info.free_bytes==free_bytes&&info.total_bytes==m.bytes);
     CHECK(!core->read(mount,"/long-filename-across-slots.bin",0,got,sizeof(got)));
     CHECK(!memcmp(got,src,sizeof(got)));
     CHECK(!vol->check(mount,0,&count)&&!count);

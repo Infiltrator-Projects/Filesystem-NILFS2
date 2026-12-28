@@ -34,6 +34,7 @@ static int mount_volume(const IfsFsHostRuntimeV2 *h,void **out,IfsFsVolumeInfoV2
         }
     }
     }
+    if(!rc&&v->state){info->max_name_bytes=NAME_LIMIT;info->total_bytes=h->volume_bytes;info->free_bytes=v->free;}
     if(!rc)rc=ifs_fs_session_publish_v2(&sessions,&v->session,v,out);
     if(rc&&v)destroy(v);
     atomic_flag_clear(&opening);return rc;

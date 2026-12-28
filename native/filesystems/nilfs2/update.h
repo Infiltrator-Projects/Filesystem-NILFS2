@@ -91,7 +91,7 @@ typedef struct {unsigned file,start,count,gap,size,move;} Move;
 typedef struct {uintptr_t id;unsigned done,n;Move move[FILES];} Plan;
 static int vacant(const State *s,const Plan *q,unsigned b,unsigned n)
 {
-    if(b<3*s->per||b>s->end||n>s->end-b)return 0;
+    if(b<3*s->per||b>usable_end(s)||n>usable_end(s)-b)return 0;
     if(!n)return 1;
     for(unsigned j=b/s->per;j<=(b+n-1)/s->per;j++)
         if(s->used[j]&&b<j*s->per+s->used[j])return 0;
@@ -105,7 +105,7 @@ static int vacant(const State *s,const Plan *q,unsigned b,unsigned n)
 static unsigned choose(const State *s,const Plan *q,unsigned n,unsigned gap)
 {
     unsigned h=prefix(n);
-    for(unsigned j=3;j<s->segs;j++){
+    for(unsigned j=3;j<s->segs-7;j++){
         /* Cleaning can reset a source segment's append position while
          * executing an earlier move. Reserve independent clean segments
          * for planned moves. Ordinary writes can still append to a tail. */
