@@ -134,50 +134,67 @@ static int replace(Volume *v,unsigned i,uint64_t at,const uint8_t *src,
     unsigned end=dest?total:blocks((unsigned)(at+n));
     if(size<old->size)first=end=total;
     if(end>total||first>end)return IFS_FS_INVALID;
-    unsigned count=end-first,start=dest?dest:count?choose(before,NULL,count,0):0;
-    unsigned h=count?prefix(count):0;
-    if(count&&(!start||start<h||!vacant(before,NULL,start-h,count+h)||
-        start%before->per+count>before->per||
-        start%before->per!=before->used[start/before->per]+h))return IFS_FS_NO_SPACE;
+    unsigned count=end-first;
     State *s=clone_state(v);if(!s)return IFS_FS_NO_MEMORY;
     File *f=s->file+i;f->size=size;f->count=0;
     if(!dest)f->stamp=now(v);
     int rc=subrange(old,f,0,first);
-    if(!rc)rc=add_run(f,start,count);
+    /* Write independent data summaries into unused segment tails. Only
+     * one checkpoint publishes the complete list of new physical runs.
+     * Until that succeeds no live block in the old view can be reused. */
+    unsigned remaining=count,logical_start=first;
+    while(!rc&&remaining){
+        unsigned count=remaining,start=dest?dest:choose(s,NULL,count,0);
+        if(!start&&!dest){
+            unsigned low=0,high=remaining;
+            while(low<high){
+                unsigned mid=low+(high-low+1)/2;
+                if(choose(s,NULL,mid,0))low=mid;else high=mid-1;
+            }
+            if(low){count=low;start=choose(s,NULL,count,0);}
+        }
+        unsigned h=prefix(count);
+        if(!start||start<h||!vacant(s,NULL,start-h,count+h)||
+           start%s->per+count>s->per||start%s->per!=s->used[start/s->per]+h){
+            rc=IFS_FS_NO_SPACE;break;
+        }
+        rc=add_run(f,start,count);if(rc)break;
+        uint8_t page[B],*sum=NULL;
+        uint32_t crc=0;
+        if(!rc&&count){
+            sum=reserve(v,h*B);if(!sum){release(v,s);return IFS_FS_NO_MEMORY;}
+            clear_bytes(sum,h*B);
+            p64(sum+64,i+11);p64(sum+72,s->cno+1);p32(sum+80,count);p32(sum+84,count);
+            for(unsigned j=0;j<count;j++){
+                uint8_t *p=sum+(j>=250?96:88)+16*j;
+                p64(p,start+j);p64(p+8,logical_start+j);
+            }
+            log_start(sum,s,11,h+count,1,sum_bytes(count),s->cno+1,(uint64_t)s->cno*2+1);
+            crc=crc32(s->seed,sum+4,h*B-4);
+        }
+        for(unsigned j=0;!rc&&j<count;j++){
+            unsigned logical=logical_start+j,lo=logical*B,hi=lo+B;
+            if(lo<old->size&&(lo<at||hi>at+n)){
+                unsigned b=ptr_at(old,logical);
+                if(!b){rc=IFS_FS_CORRUPT;break;}
+                rc=disk_block(v,b,page);if(rc)break;
+                if(hi>old->size)clear_bytes(page+(old->size-lo),hi-old->size);
+            }else clear_bytes(page,B);
+            if(n&&lo<at+n&&hi>at){
+                uint64_t a=lo>at?lo:at,z=hi<at+n?hi:at+n;
+                copy_bytes(page+(a-lo),src+(a-at),(unsigned)(z-a));
+            }
+            crc=crc32(crc,page,B);rc=page_io(v,start+j,page,0);
+        }
+        if(!rc&&count){
+            p32(sum,crc);
+            for(unsigned j=0;j<h&&!rc;j++)rc=page_io(v,start-h+j,sum+j*B,0);
+            s->used[start/s->per]=start%s->per+count;
+        }
+        release(v,sum);
+        logical_start+=count;remaining-=count;
+    }
     if(!rc&&total>end)rc=subrange(old,f,end,total);
-    uint8_t page[B],*sum=NULL;
-    uint32_t crc=0;
-    if(!rc&&count){
-        sum=reserve(v,h*B);if(!sum){release(v,s);return IFS_FS_NO_MEMORY;}
-        clear_bytes(sum,h*B);
-        p64(sum+64,i+11);p64(sum+72,s->cno+1);p32(sum+80,count);p32(sum+84,count);
-        for(unsigned j=0;j<count;j++){
-            uint8_t *p=sum+(j>=250?96:88)+16*j;
-            p64(p,start+j);p64(p+8,first+j);
-        }
-        log_start(sum,s,11,h+count,1,sum_bytes(count),s->cno+1,(uint64_t)s->cno*2+1);
-        crc=crc32(s->seed,sum+4,h*B-4);
-    }
-    for(unsigned j=0;!rc&&j<count;j++){
-        unsigned logical=first+j,lo=logical*B,hi=lo+B;
-        if(lo<old->size&&(lo<at||hi>at+n)){
-            unsigned b=ptr_at(old,logical);
-            if(!b){rc=IFS_FS_CORRUPT;break;}
-            rc=disk_block(v,b,page);if(rc)break;
-            if(hi>old->size)clear_bytes(page+(old->size-lo),hi-old->size);
-        }else clear_bytes(page,B);
-        if(n&&lo<at+n&&hi>at){
-            uint64_t a=lo>at?lo:at,z=hi<at+n?hi:at+n;
-            copy_bytes(page+(a-lo),src+(a-at),(unsigned)(z-a));
-        }
-        crc=crc32(crc,page,B);rc=page_io(v,start+j,page,0);
-    }
-    if(!rc&&count){
-        p32(sum,crc);
-        for(unsigned j=0;j<h&&!rc;j++)rc=page_io(v,start-h+j,sum+j*B,0);
-        s->used[start/s->per]=start%s->per+count;
-    }
-    release(v,sum);
     if(rc){release(v,s);return rc;}
     return submit(v,s);
 }

@@ -2,8 +2,9 @@
  * Native NILFS2 log records. Field references: nilfs-utils 0dbc06d,
  * sbin/mkfs.c and linux/nilfs2_ondisk.h. No reserved-field extensions.
  */
-enum { B=4096, FILES=20, NAME_LIMIT=63, RUNS=128, MAX_DATA=16384,
-       MAX_SEG=34, MAX_META=2040, MAX_DAT=4113, MAX_SUM=12, MAX_LIVE=98304 };
+enum { B=4096, FILES=(B-32)/16, NAME_LIMIT=255, RUNS=128,
+       MAX_SEG=34, MAX_META=2040, MAX_DAT=4113, MAX_SUM=12, MAX_LIVE=98304,
+       MAX_DATA=MAX_LIVE-1, LEAF_GROUPS=(MAX_DATA+254)/255 };
 typedef struct {unsigned at,n;} Run;
 typedef struct {
     char name[NAME_LIMIT+1];
@@ -21,7 +22,7 @@ typedef struct {
     uint8_t sr[B],sum[MAX_SUM*B],*dat[MAX_DAT];
     Page page[MAX_META];
     unsigned count,bytes,files,base,n,sumblocks,nvirtual,live,owners;
-    Pair list[MAX_DAT],a[72],b[72];
+    Pair list[MAX_DAT],a[LEAF_GROUPS],b[LEAF_GROUPS];
 } Image;
 static void clear_bytes(void*d,unsigned n){uint8_t*p=d;while(n--)*p++=0;}
 static int disk_block(const Volume*v,unsigned b,uint8_t*p)
@@ -131,7 +132,7 @@ static int build_tree(Volume *v,Image *m,unsigned id,uint8_t *inode_page,
     while(n>3){
         Pair *out=level==1?m->a:m->b;
         unsigned groups=(n+254)/255,at=0;
-        if(groups>72||level>2)return IFS_FS_NO_SPACE;
+        if(groups>LEAF_GROUPS||level>2)return IFS_FS_NO_SPACE;
         for(unsigned g=0;g<groups;g++){
             unsigned count=(n-at+groups-g-1)/(groups-g),idx;
             Pair first=pair_at(list,f,at);
@@ -192,8 +193,16 @@ static int files(Volume *v,const State *s,Image *m)
     unsigned dir,ifile,cp,cur,su;
     int rc=append_page(v,m,2,0,0,NULL,&dir);if(rc)return rc;
     rc=append_page(v,m,6,0,0,NULL,&ifile);if(rc)return rc;
-    unsigned page;
-    for(unsigned i=1;i<3;i++){rc=append_page(v,m,6,i,0,NULL,&page);if(rc)return rc;}
+    /* Grow the inode file in 32-inode blocks. Keep the old three-page
+     * representation when no inode beyond the first page is allocated. */
+    unsigned pages=3,page;
+    Pair index[3+(FILES+10)/32];
+    for(unsigned i=0;i<FILES;i++)if(s->file[i].len)pages=3+(i+11)/32;
+    index[0]=(Pair){0,ifile};
+    for(unsigned i=1;i<pages;i++){
+        rc=append_page(v,m,6,i,0,NULL,&page);if(rc)return rc;
+        index[i]=(Pair){i,page};
+    }
     rc=append_page(v,m,4,0,0,NULL,&cp);if(rc)return rc;
     unsigned pos=s->cno/21;
     cur=cp;
@@ -204,8 +213,8 @@ static int files(Volume *v,const State *s,Image *m)
     if(pos)for(unsigned j=0;j<21;j++)p32(data_page(m,cur)+j*192,2);
     if(pos)p32(data_page(m,cur)+4,1);
     p32(checkpoint,0);p64(checkpoint+24,s->cno);p64(checkpoint+32,s->created);
-    uint8_t *ino=checkpoint+64;inode_record(ino,0100000,0,s->created,3);
-    for(unsigned i=0;i<3;i++)p64(ino+64+i*8,ifile+i);
+    uint8_t *ino=checkpoint+64;inode_record(ino,0100000,0,s->created,pages);
+    rc=build_tree(v,m,6,ino,index,NULL,pages);if(rc)return rc;
     Pair cpmap[2]={{0,cp},{pos,cur}};
     inode_record(m->sr+144,0100000,0,s->created,pos?2:1);
     rc=build_tree(v,m,4,m->sr+144,cpmap,NULL,pos?2:1);if(rc)return rc;
@@ -230,9 +239,10 @@ static int files(Volume *v,const State *s,Image *m)
             seen+=r.n;
         }
         if(seen!=n)return IFS_FS_CORRUPT;
+        if(((12+f->len+7)&~7u)>B-at)return IFS_FS_NO_SPACE;
         last=at;at+=dirent(d+at,id,f->name,f->len);
         bits[id/8]|=(uint8_t)(1u<<(id%8));
-        ino=records+id*128;inode_record(ino,0100644,f->size,f->stamp,n);
+        ino=data_page(m,ifile+2+id/32)+(id%32)*128;inode_record(ino,0100644,f->size,f->stamp,n);
         rc=build_tree(v,m,id,ino,NULL,f,n);if(rc)return rc;
         m->owners++;m->live+=n;
     }

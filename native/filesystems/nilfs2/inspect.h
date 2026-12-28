@@ -116,7 +116,7 @@ static int decode_state(Volume *v,State *s)
         uint8_t in[128];rc=inode(v,d.id,in);if(rc)return rc;
         if(le64(in+8)>(uint64_t)MAX_DATA*B)return IFS_FS_UNSUPPORTED;
         f->size=le32(in+8);f->stamp=le32(in+24);
-        unsigned n=blocks(f->size),total=0,budget=72;
+        unsigned n=blocks(f->size),total=0,budget=LEAF_GROUPS+(LEAF_GROUPS+254)/255;
         if(in[56]){
             rc=collect(v,f,in+56,1,in[57],&total,&budget);if(rc)return rc;
         }else{
