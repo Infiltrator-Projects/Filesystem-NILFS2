@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-name: NILFS2 Common V2 recognition qualification
+name: NILFS2 Common V2 offline qualification
 on:
   push:
     branches: [main]
@@ -218,4 +218,4 @@ jobs:
           test ! -e "/$pdf"
           test ! -e "/$so"
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "NILFS2 v$version" --notes "Bounded native NILFS2 read-only Common V2 reader for the clean baseline 4 KiB checkpoint profile. Latest committed superblock, DAT/ifile allocation and namespace, sparse and B-tree reads; independently populated payload and sanitizer checks. No snapshot selection, replay, cleaning, mutation, defragmentation or physical BOOT qualification." "dist/$deb" "$run"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "NILFS2 v$version" --notes "Native offline NILFS2 formatter, root file updates, DAT and B-tree mappings, checkpoint-copy recovery, allocation and relocation. Independently read back by the Linux kernel. See README for profile limits and unsupported operations." "dist/$deb" "$run"
