@@ -13,6 +13,8 @@
 - Treat any discovered incompatibility as a defect, even after a stable release. Keep implementation completion, original-system interoperability and release status distinct; explicitly record unverified scope and do not claim full compatibility before it is demonstrated.
 
 
+Read-only BOOT sessions can open a stable, clean image without requesting the writer’s exclusive lock. All updates still require exclusive access and durable writes. A shared read-only session does not coordinate with an external writer.
+
 The single Common V2 module supports offline formatting, creation, read, write, rename, removal, truncation, allocation and extent maps, check, checkpoint-copy repair, sync and relocation. The freestanding build uses only host callbacks. The Linux driver, mkfs.nilfs2 and the Defragmenter worker run as independent test programs.
 
 ### Writable scope
