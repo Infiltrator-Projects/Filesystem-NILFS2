@@ -29,6 +29,12 @@ static int mount_volume(const IfsFsHostRuntimeV2 *h,void **out,IfsFsVolumeInfoV2
         if(!v->state)rc=IFS_FS_NO_MEMORY;
         else{
             rc=inspect(v,v->state);
+            /* load_volume already walked and validated the selected
+             * checkpoint. Kernel segments may use a different placement
+             * from the offline allocator. Keep that reader in this case. */
+            if(rc==IFS_FS_UNSUPPORTED&&!writer&&!v->dirty){
+                release(v,v->state);v->state=NULL;rc=IFS_FS_OK;
+            }
         }
     }
     }
