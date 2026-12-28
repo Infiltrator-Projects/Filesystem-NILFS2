@@ -106,6 +106,10 @@ static unsigned choose(const State *s,const Plan *q,unsigned n,unsigned gap)
 {
     unsigned h=prefix(n);
     for(unsigned j=3;j<s->segs;j++){
+        /* Cleaning can reset a source segment's append position while
+         * executing an earlier move. Reserve independent clean segments
+         * for planned moves. Ordinary writes can still append to a tail. */
+        if(q&&s->used[j])continue;
         unsigned a=j*s->per+s->used[j];
         if(s->used[j]+h+n<=s->per&&vacant(s,q,a,h+n+gap))return a+h;
     }
