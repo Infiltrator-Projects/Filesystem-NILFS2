@@ -21,7 +21,7 @@ typedef struct {
 } Volume;
 
 static IfsFsSessionRegistryV2 sessions = IFS_FS_SESSION_REGISTRY_INIT_V2;
-static void copy_bytes(uint8_t*d,const uint8_t*s,unsigned n){while(n--)*d++=*s++;}
+static void copy_bytes(void*dst,const void*src,unsigned n){uint8_t*d=dst;const uint8_t*s=src;while(n--)*d++=*s++;}
 static int physical(Volume*v,uint64_t b,uint8_t*p){
  if(b<v->first||b>=v->limit)return IFS_FS_CORRUPT;
  if(v->verified&&!(v->live[(b/v->per)/8u]&(1u<<((b/v->per)%8u))))return IFS_FS_CORRUPT;
@@ -315,4 +315,3 @@ static int mounted_query(void *handle, IfsFsVolumeInfoV2 *out)
     return rc;
 }
 
-static const IfsFsVolumeOpsV2 volume_ops={.header={2,sizeof(IfsFsVolumeOpsV2),IFS_FS_GROUP_VOLUME,0,IFS_FS_VOLUME_QUERY},.query=mounted_query};

@@ -49,7 +49,7 @@ static int sb_header(const IfsFsHostRuntimeV2 *h,uint8_t *p)
     if(crc32(seed,p,n)!=want)return IFS_FS_CORRUPT;
     uint64_t size=le64(p+32),segments=le64(p+24),first=le64(p+40),block=1024u<<le32(p+20);
     uint32_t per=le32(p+48),inode=le16(p+144);
-    if(!size||size>h->volume_bytes||!segments||!per||per>4096u||segments>size/block/per||
+    if(!size||size>h->volume_bytes||!segments||!per||per>16384u||segments>size/block/per||
        first>=per||!le64(p+56)||le64(p+64)<first||le64(p+64)>=segments*per||
        le64(p+80)>segments*per||inode<128u||inode>(block-16u)/3u||
        le16(p+146)<32u||le16(p+148)<192u||le16(p+150)<16u)return IFS_FS_CORRUPT;
@@ -85,17 +85,23 @@ static int probe(const IfsFsHostRuntimeV2 *h,uint32_t *variant){
 }
 #include <infiltratr/filesystem_session_v2.h>
 #include "reader.h"
+#include "layout.h"
+#include "records.h"
+static const IfsFsVolumeOpsV2 volume_ops={
+    .header={2,sizeof(volume_ops),IFS_FS_GROUP_VOLUME,0,IFS_FS_VOLUME_QUERY|IFS_FS_VOLUME_FORMAT},
+    .query=mounted_query,.format=format_impl};
 static const IfsFsCoreOpsV2 core={
  .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsCoreOpsV2),IFS_FS_GROUP_CORE,0,IFS_FS_CORE_PROBE|IFS_FS_CORE_MOUNT|IFS_FS_CORE_STAT|IFS_FS_CORE_LIST|IFS_FS_CORE_READ},.probe=probe,.mount=mount_volume,.unmount=unmount_volume,.stat=mounted_stat,.directory_entry=mounted_directory_entry,.read=mounted_read
 };
 static const IfsFsGroupHeaderV2 *query(uint32_t id,uint32_t min,uint32_t max){
  if(min>2u||max<2u)return NULL;
+ if(id==IFS_FS_GROUP_FORMAT_PROFILE)return &format_ops.header;
  if(id==IFS_FS_GROUP_CORE)return &core.header;
  return id==IFS_FS_GROUP_VOLUME?&volume_ops.header:NULL;
 }
 static const IfsFsModuleApiV2 api={
  .abi_version=2,.structure_bytes=sizeof(IfsFsModuleApiV2),.format_id="nilfs2",
     .runtime_profiles = IFS_FS_PROFILE_HOSTED | IFS_FS_PROFILE_FREESTANDING | IFS_FS_PROFILE_FIRMWARE,
- .group_mask=IFS_FS_GROUP_BIT(IFS_FS_GROUP_CORE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME),.query_group=query
+ .group_mask=IFS_FS_GROUP_BIT(IFS_FS_GROUP_FORMAT_PROFILE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_CORE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME),.query_group=query
 };
 __attribute__((visibility("default"))) const IfsFsModuleApiV2 *infiltrator_filesystem_api_v2(void){return &api;}

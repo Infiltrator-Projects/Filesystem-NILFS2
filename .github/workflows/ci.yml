@@ -66,6 +66,25 @@ jobs:
           sha256sum build/populated.img > build/populated-before
           build/test_nilfs2 ./build/NILFS2.so build/populated.img build/proof.bin
           sha256sum -c build/populated-before
+      - name: Check the native super root and directory using the independent kernel
+        run: |
+          set -euo pipefail
+          for sector in 512 4096; do
+            build/test_offline ./build/NILFS2.so "build/native-$sector.img" "$sector"
+            loop=$(sudo losetup --find --show "build/native-$sector.img")
+            cleanup() {
+              if mountpoint -q build/mnt; then sudo umount build/mnt; fi
+              sudo losetup -d "$loop"
+            }
+            trap cleanup EXIT
+            if ! sudo mount -t nilfs2 -o ro,norecovery "$loop" build/mnt; then
+              sudo dmesg | grep -i nilfs | tail -20
+              exit 1
+            fi
+            sudo ls -la build/mnt
+            cleanup
+            trap - EXIT
+          done
       - name: Sanitizer qualification
         run: |
           make clean
