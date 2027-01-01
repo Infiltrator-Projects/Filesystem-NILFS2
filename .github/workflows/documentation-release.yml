@@ -47,7 +47,7 @@ jobs:
           chmod +x "$run"
           "$run" --profile aggressive --system-package-mode --build-only --output "$work/native"
           deb="filesystem-nilfs2_${version}_amd64.deb"
-          path="System/Resources/Documentation/Filesystem-NILFS2.pdf"
+          path="System/Resources/Manuals/Filesystems/NILFS2.pdf"
           for package in "dist/$deb" "$work/native/$deb"; do
             test "$(dpkg-deb -f "$package" Package)" = 'filesystem-nilfs2'
             test "$(dpkg-deb -f "$package" Version)" = "$version"
