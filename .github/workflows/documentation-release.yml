@@ -46,10 +46,10 @@ jobs:
           sed -e "s/@SOURCE@/$GITHUB_SHA/g" -e "s/@SOURCE_HASH@/$source_hash/g" -e "s/@VERSION@/$version/g" scripts/documentation-installer.in > "$run"
           chmod +x "$run"
           "$run" --profile aggressive --system-package-mode --build-only --output "$work/native"
-          deb="infiltrator-filesystem-nilfs2_${version}_amd64.deb"
+          deb="filesystem-nilfs2_${version}_amd64.deb"
           path="System/Resources/Documentation/Filesystem-NILFS2.pdf"
           for package in "dist/$deb" "$work/native/$deb"; do
-            test "$(dpkg-deb -f "$package" Package)" = 'infiltrator-filesystem-nilfs2'
+            test "$(dpkg-deb -f "$package" Package)" = 'filesystem-nilfs2'
             test "$(dpkg-deb -f "$package" Version)" = "$version"
             test "$(dpkg-deb -f "$package" Architecture)" = amd64
             test "$(dpkg-deb --fsys-tarfile "$package" | tar -tf - | grep -v '/$')" = "./$path"
@@ -59,7 +59,7 @@ jobs:
           test ! -e "/$path"
           sudo dpkg -i "$work/native/$deb"
           cmp "docs/NILFS2.pdf" "/$path"
-          sudo dpkg --purge infiltrator-filesystem-nilfs2
+          sudo dpkg --purge filesystem-nilfs2
           test ! -e "/$path"
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           if dpkg --compare-versions "$version" lt "$provider"; then
